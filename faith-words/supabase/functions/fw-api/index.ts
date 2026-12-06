@@ -51,6 +51,49 @@ async function leagueOp(admin: any, uid: string, now: number) {
     rows: rows.map((r: any) => ({ rank: r.rank, name: r.name, title: r.title || '', xp: r.xp, me: r.id === uid })) };
 }
 
+// ---- invites: a new player who enters a friend's code and the friend each get coins (capped per inviter)
+const INVITE_COINS = 50, INVITE_CAP = 25;
+const INV_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const newInviteCode = () => Array.from(crypto.getRandomValues(new Uint8Array(7)), (b) => INV_CHARS[b % INV_CHARS.length]).join('');
+async function addCoins(admin: any, uid: string, n: number) { // compare-and-swap so it never clobbers a parallel save
+  for (let i = 0; i < 5; i++) {
+    const { data: p } = await admin.from('profiles').select('game, updated_at').eq('id', uid).maybeSingle();
+    if (!p?.game?.v) return null;
+    const game = { ...p.game, coins: (p.game.coins || 0) + n };
+    const { data: ok } = await admin.from('profiles').update({ game, coins: game.coins }).eq('id', uid).eq('updated_at', p.updated_at).select('id');
+    if (ok && ok.length) return game;
+  }
+  return null;
+}
+async function inviteOp(admin: any, uid: string, op: any) {
+  const { data: me } = await admin.from('profiles').select('invite_code, invites_count, invited_by, game').eq('id', uid).maybeSingle();
+  if (!me) throw new HttpError(404, 'no profile');
+  if (op.op === 'invite_info') {
+    let code = me.invite_code;
+    for (let i = 0; !code && i < 5; i++) {
+      const c = newInviteCode();
+      const { error } = await admin.from('profiles').update({ invite_code: c }).eq('id', uid).is('invite_code', null);
+      if (!error) code = (await admin.from('profiles').select('invite_code').eq('id', uid).maybeSingle()).data?.invite_code;
+    }
+    return { code, count: me.invites_count || 0, cap: INVITE_CAP, coins: INVITE_COINS, redeemed: !!me.invited_by };
+  }
+  const code = String(op.code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{5,10}$/.test(code)) throw new HttpError(400, 'That invite code does not look right');
+  if (me.invited_by) throw new HttpError(409, 'You already used an invite');
+  if (!me.game?.v) throw new HttpError(409, 'Open the game once, then try again');
+  if ((me.game.stats?.games || 0) > 5) throw new HttpError(403, 'Invites are for new players');
+  const { data: ref } = await admin.from('profiles').select('id, invites_count').eq('invite_code', code).maybeSingle();
+  if (!ref) throw new HttpError(404, 'We could not find that invite code');
+  if (ref.id === uid) throw new HttpError(400, 'You cannot use your own code');
+  if ((ref.invites_count || 0) >= INVITE_CAP) throw new HttpError(409, 'That invite has reached its limit');
+  const { data: claimed } = await admin.from('profiles').update({ invited_by: ref.id }).eq('id', uid).is('invited_by', null).select('id');
+  if (!(claimed && claimed.length)) throw new HttpError(409, 'You already used an invite');
+  await admin.from('profiles').update({ invites_count: (ref.invites_count || 0) + 1 }).eq('id', ref.id);
+  const mine = await addCoins(admin, uid, INVITE_COINS);
+  await addCoins(admin, ref.id, INVITE_COINS);
+  return { game: mine, coins: INVITE_COINS };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   try {
@@ -62,6 +105,7 @@ Deno.serve(async (req: Request) => {
     const op = await req.json();
     const now = Date.now();
     if (op.op === 'league') return json(await leagueOp(admin, user.id, now));
+    if (op.op === 'invite_info' || op.op === 'redeem_invite') return json(await inviteOp(admin, user.id, op));
     if (op.op === 'delete_account') {
       // Store rule: players can delete their account and data inside the app. Rows tied to the user
       // (profile, groups they own, memberships, league entries, challenges they created, matches they started)

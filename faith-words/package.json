@@ -11,6 +11,7 @@
     "cap:init": "npm i @capacitor/core @capacitor/cli @capacitor/android @capacitor/ios @capacitor/local-notifications && npm i -D @capacitor/assets",
     "cap:sync": "node scripts/make-www.mjs && npx cap sync",
     "test:phase4": "node scripts/test-phase4.mjs",
+    "test:phase5": "node scripts/test-phase5.mjs",
     "make:drop": "node tools/make-drop.mjs",
     "cap:assets": "npx capacitor-assets generate --iconBackgroundColor '#2f80ed' --splashBackgroundColor '#0c1429'",
     "android:add": "node scripts/make-www.mjs && npx cap add android",

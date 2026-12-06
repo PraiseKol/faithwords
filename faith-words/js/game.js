@@ -15,6 +15,12 @@ import { absLog } from './replay.js';
 import { verseCard } from './verseui.js';
 import { questsFor, questText } from './quests.js';
 import { showHowTo } from './howto.js';
+import { levelUp, vsIntro, closeCall, finalTurnBanner, avatarForName } from './celebrate.js';
+import { avatarOf } from './cosmetics.js';
+import { botLevelFor, recordForm } from './matching.js';
+import { track } from './telemetry.js';
+import { updateTutorial, hideTutorial, tutorialActive } from './tutorial.js';
+import { feedbackModal } from './extras.js';
 
 let G = null; // current game
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -62,7 +68,7 @@ export function startChallenge() { // you go first: finish it and a link to send
 export function startChallengeReply(c) { startGame({ kind: 'challenge', seed: c.seed, label: 'Challenge from ' + c.creator_name, ch: { reply: c.id } }); }
 
 // ---- quick reactions in live matches
-const REACTS = { amen: ['🙏', 'Amen'], praise: ['🙌', 'Praise God'], well: ['👏', 'Well done'], bless: ['❤️', 'Blessed'] };
+const REACTS = { amen: ['🙏', 'Amen'], fire: ['🔥', 'On fire'], wow: ['😮', 'Wow'], praise: ['🙌', 'Praise God'], well: ['👏', 'Well done'], bless: ['❤️', 'Blessed'] };
 let lastReact = 0;
 export function showReaction(key, who) {
   const r = REACTS[key]; if (!r) return;
@@ -80,9 +86,10 @@ export function startGame(spec) {
   if (store.d.parked?.[spec.seed]) return resumeParked(spec.seed); // that puzzle was already in progress: carry on
   parkActive(spec.seed);
   const puzzle = getPuzzle(spec);
-  const st = E.newGame(puzzle, { botLevel: store.level().level });
+  const st = E.newGame(puzzle, { botLevel: tutorialActive({ spec }) ? 1 : botLevelFor(store.d, store.level().level) });
   G = newCtx(spec, st, BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)]);
   persist();
+  track('match_start', { kind: spec.kind, n: spec.n || spec.idx || 0, lvl: store.level().level });
   showGame();
 }
 export function resumeGame() {
@@ -114,11 +121,15 @@ export async function startOnline() {
       if (!row) {
         await A.cancelMatch(matchId); m.close();
         toast('No one is online right now — here is a bot match');
+        const bn = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)], lv = botLevelFor(store.d, store.level().level);
+        await vsIntro({ name: store.d.name, avatar: avatarOf(store.d), sub: 'Level ' + store.level().level }, { name: bn, avatar: avatarForName(bn), sub: 'Level ' + lv });
         return startGame(specMain(store.d.mainNext));
       }
     }
     if (cancelled) return;
     m.close();
+    const opp = (found.role === 'p1' ? row.p2_name : row.p1_name) || 'Opponent';
+    await vsIntro({ name: store.d.name, avatar: avatarOf(store.d), sub: 'Level ' + store.level().level }, { name: opp, avatar: avatarForName(opp), sub: 'Online' });
     beginOnline(row, found.role, found.st, found.spec);
   } catch (e) {
     console.warn(e); m.close(); toast('Could not reach the server — check your connection');
@@ -135,6 +146,7 @@ export async function rejoinOnline() {
   } catch { toast('Could not reach the server'); }
 }
 function beginOnline(row, role, st, spec) {
+  track('match_start', { kind: 'online-live' });
   const oppTitle = (role === 'p1' ? row.p2_title : row.p1_title) || '';
   const oppName = ((role === 'p1' ? row.p2_name : row.p1_name) || 'Opponent') + (oppTitle ? ' · ' + oppTitle : '');
   G = newCtx(spec, st, oppName);
@@ -227,7 +239,7 @@ export function renderGame(root) {
   if (G.online) startPolling();
   else if (G.st.turn === 'opp' && !G.busy && !G.st.over) runBot();
 }
-export function leaveGame() { stopOnline(); }
+export function leaveGame() { stopOnline(); hideTutorial(); if (G && !G.finished && !G.st.over && G.quitMark !== G.spec.seed) { G.quitMark = G.spec.seed; track('match_leave', { kind: G.spec.kind, n: G.spec.n || 0, filled: G.st.board.filter((b) => b.ch).length }); } }
 
 function paint() {
   const { st, spec } = G;
@@ -251,13 +263,13 @@ function paint() {
       h('div', { class: 'g-progress', role: 'progressbar', 'aria-valuenow': filled, 'aria-valuemax': total }, h('i', { style: { width: (filled / total) * 100 + '%' } })),
       h('div', { class: 'g-score' },
         h('div', { class: 'side you' + (st.turn === 'you' && !st.over ? ' on' : '') },
-          h('div', { class: 'av you' }, (store.d.name || 'Y')[0].toUpperCase()),
+          h('div', { class: 'av you em', 'aria-hidden': 'true' }, avatarOf(store.d)),
           h('div', { class: 'nm' }, 'You'), h('div', { class: 'sc', id: 'sc-you' }, G.shown ? G.shown.you : st.scores.you)),
         h('span', { class: 'vs' }, G.online ? h('b', { id: 'turn-clock', class: 'turn-clock' }, Math.ceil(turnLeft()) + 's') : 'vs'),
         h('div', { class: 'side opp' + (st.turn === 'opp' && !st.over ? ' on' : '') },
           h('div', { class: 'sc', id: 'sc-opp' }, G.shown ? G.shown.opp : st.scores.opp),
           h('div', { class: 'nm' }, G.botName, G.online ? null : h('small', {}, ' Lv ' + st.botLevel)),
-          h('div', { class: 'av opp' }, oppInit))),
+          h('div', { class: 'av opp em', 'aria-hidden': 'true' }, avatarForName(G.botName)))),
       G.online ? reactBar() : null,
       boardEl(),
       rackEl(),
@@ -270,6 +282,7 @@ function paint() {
     ));
   G.floats.splice(0).forEach(spawnFloat);
   G.last = null; G.flash = null;
+  try { if (!G.finalShown && !st.over && !G.finished && !G.busy && E.emptyCount(st) <= CONFIG.tilesPerRack && E.emptyCount(st) > 0 && st.turn === 'you') { G.finalShown = true; finalTurnBanner(); } updateTutorial(G, mine()); } catch { /* cosmetic */ }
 }
 
 const mine = () => G.st.turn === 'you' && !G.busy && !G.st.over && !G.finished;
@@ -363,6 +376,7 @@ function showClue(w) {
     full ? 'Word complete' : done ? 'Already shown' : ['Show this word  ', inv.word > 0 ? h('span', { class: 'badge inline' }, inv.word) : coin(CONFIG.price.word)]);
   const m = modal(h('div', { class: 'clue-pop' }, text, h('div', { class: 'len' }, `${w.len} ${w.len === 1 ? 'letter' : 'letters'} · ${w.dir === 'a' ? 'across →' : 'down ↓'}`), reveal), { cls: 'clue-modal' });
   m.back.classList.add('clear');
+  m.card.append(h('button', { class: 'btn ghost sm', id: 'report-clue', onclick: () => { m.close(); feedbackModal('clue', { clue: String(w.clue || w.emoji || '').slice(0, 120), len: w.len, puzzle: G.spec.seed }); } }, '🚩 Report this clue'));
 }
 
 function onTile(i) {
@@ -652,6 +666,12 @@ function claimWin() {
 
 // ---------- result
 function finish(mode) {
+  if (G.finished || G.closing) return;
+  const { st } = G, a = st.scores.you, b = st.scores.opp;
+  if (!mode && Math.abs(a - b) <= 5 && st.puzzle.letterCount > 20) { G.closing = true; const g = G; closeCall(a, b).then(() => { if (G === g) { g.closing = false; finishNow(mode); } }); return; }
+  finishNow(mode);
+}
+function finishNow(mode) {
   if (G.finished) return; G.finished = true;
   if (G.online) { stopOnline(); store.d.activeOnline = null; }
   const { spec, st } = G;
@@ -661,6 +681,9 @@ function finish(mode) {
   const role = G.online?.role === 'p2' ? 1 : 0;
   const r = store.recordResult({ spec, score: you, oppScore: opp, log: absLog(st.log, role), role, matchId: G.online?.id || null, mode: mode || null });
   sfx(r.won ? 'win' : 'lose'); if (r.won) { bigConfetti(); hap([30, 50, 30, 50, 80]); }
+  if (mode !== 'concede') { recordForm(store.d, r.won); store.save(); }
+  track('match_end', { kind: spec.kind, n: spec.n || 0, won: r.won, you: r.score, opp: r.oppScore, lvl: r.after.level });
+  if (r.leveledUp) setTimeout(() => levelUp(r.after.level), 900);
   const title = r.won ? 'Victory!' : r.draw ? 'Draw' : 'Good game';
   const verse = r.won ? '“Well done, good and faithful servant.” — Matthew 25:21' : r.draw ? '“Iron sharpens iron.” — Proverbs 27:17' : '“Do not grow weary in doing good.” — Galatians 6:9';
   const row = (a, b, cls = '') => h('div', { class: 'res-row ' + cls }, h('span', {}, a), h('b', {}, b));
@@ -724,7 +747,7 @@ function nextAction(spec) {
   const nextLevel = { label: 'Next level', go: () => startGame(specMain(store.d.mainNext)) };
   if (spec.kind === 'main') return nextLevel;
   if (spec.kind === 'challenge') return { label: 'Rematch — new puzzle', go: () => startChallenge(), alt: nextLevel };
-  if (spec.kind === 'online') return { label: 'Play online again', go: () => startOnline(), alt: nextLevel };
+  if (spec.kind === 'online') return { label: 'Rematch', go: () => startOnline(), alt: nextLevel };
   if (spec.kind === 'event') {
     const idx = spec.idx + 1; // the puzzle after the one just played, whatever the saved progress says
     return idx < EVENT_PUZZLES ? { label: 'Next puzzle', go: () => startGame(specEvent(spec.id, idx)), alt: nextLevel } : nextLevel;

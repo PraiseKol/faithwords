@@ -16,8 +16,9 @@ export function shareText({ spec, score, oppScore, log, verse, url }) {
   const v = verse ? verseByRef(verse) : null;
   const rows = squares(log), shown = rows.slice(0, 8);
   const outcome = score > oppScore ? '🏆 Won' : score === oppScore ? '🤝 Draw' : '🙏 Good game';
-  return [`Faith Words · ${spec.label}`, `${outcome} ${score}–${oppScore}`, '', ...shown, rows.length > 8 ? `… +${rows.length - 8} more turns` : null,
-    v ? `\n📖 ${v.ref}` : null, url ? `\nPlay: ${url}` : null].filter((x) => x != null).join('\n');
+  const daily = spec.kind === 'daily';
+  return [daily ? `Faith Words Daily ⭐ ${spec.date || ''}`.trim() : `Faith Words · ${spec.label}`, `${outcome} ${score}–${oppScore}`, '', ...shown, rows.length > 8 ? `… +${rows.length - 8} more turns` : null,
+    v && !daily ? `\n📖 ${v.ref}` : null, url ? `\nPlay: ${url}` : null].filter((x) => x != null).join('\n');
 }
 /** Share sheet if the device has one, else copy; if even that is blocked, show the text to copy by hand. */
 export async function shareOut(text) {

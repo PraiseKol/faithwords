@@ -23,7 +23,7 @@ await p.evaluate(() => document.querySelectorAll('.modal-back').forEach((e) => e
 await p.click('[aria-label=Menu]'); await p.click('.btn.danger'); await p.waitForSelector('.result .btn-row');
 const lbl = await p.$$eval('.result .btn-row .btn', (x) => x.map((y) => y.textContent.trim()).join('|')); lbl === 'Try again|Home' ? ok('lost pack puzzle: Try again | Home') : fail('buttons ' + lbl);
 await p.evaluate(() => { document.querySelectorAll('.modal-back').forEach((e) => e.remove()); location.hash = '#/me/settings'; }); await p.waitForTimeout(500);
-(await p.$eval('.seg-row:has-text("Daily verse reminder")', (e) => e.textContent)).includes('mobile app') ? ok('web: reminder row says it needs the app') : fail('web reminder row');
+(await p.$eval('.seg-row:has-text("Reminders")', (e) => e.textContent)).includes('mobile app') ? ok('web: reminder row says it needs the app') : fail('web reminder row');
 await p.context().close();
 
 p = await open(true);
@@ -31,7 +31,7 @@ await p.evaluate(() => { location.hash = '#/me/settings'; }); await p.waitForTim
 (await p.$$('.seg-row.remind')).length ? ok('app: reminder switch is available') : fail('no reminder switch');
 await p.evaluate(() => { window.__ln.length = 0; });
 await p.locator('.seg-row.remind button:has-text("On")').click(); await p.waitForTimeout(500);
-const calls = await p.evaluate(() => window.__ln); calls.includes('schedule:30') ? ok('turning it on schedules 30 daily verses') : fail('calls ' + calls);
+const calls = await p.evaluate(() => window.__ln); calls.includes('schedule:31') ? ok('turning it on schedules 30 daily verses + the come-back nudge') : fail('calls ' + calls);
 await p.selectOption('.seg-row.remind select', '20'); await p.waitForTimeout(400);
 (await p.evaluate(() => fwDebug.store.d.settings.remind.h)) === 20 ? ok('reminder time saved (8 pm)') : fail('time');
 await p.evaluate(() => { window.__ln.length = 0; }); await p.locator('.seg-row.remind button:has-text("Off")').click(); await p.waitForTimeout(400);

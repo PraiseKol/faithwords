@@ -4,7 +4,9 @@ import { store } from './store.js';
 import { ENV } from './env.js';
 import { SERVER_KEYS } from './progress.js';
 
-let client = null, user = null, recoveryPending = false, recoveryCb = null;
+let client = null, user = null, recoveryPending = false, recoveryCb = null, signedCb = null;
+/** Called when someone signs in (or is already signed in at start-up). */
+export const onSignedIn = (f) => { signedCb = f; };
 const mock = () => (typeof window !== 'undefined' ? window.__fwMock : null); // test hook
 export const cloudEnabled = () => !!mock() || !!(ENV.SUPABASE_URL && ENV.SUPABASE_ANON_KEY);
 export const currentUser = () => (mock() ? mock().user : user);
@@ -22,8 +24,8 @@ export async function initCloud() {
     client = createClient(ENV.SUPABASE_URL, ENV.SUPABASE_ANON_KEY);
     const { data } = await client.auth.getSession();
     user = data.session?.user || null;
-    client.auth.onAuthStateChange((ev, session) => { user = session?.user || null; if (ev === 'PASSWORD_RECOVERY') { recoveryPending = true; recoveryCb?.(); } });
-    if (user) { await pull(); await syncProgress(); }
+    client.auth.onAuthStateChange((ev, session) => { user = session?.user || null; if (ev === 'PASSWORD_RECOVERY') { recoveryPending = true; recoveryCb?.(); } if (ev === 'SIGNED_IN' && user) setTimeout(() => signedCb?.(), 800); });
+    if (user) { await pull(); await syncProgress(); setTimeout(() => signedCb?.(), 300); }
     let t; store.onChange(() => { clearTimeout(t); t = setTimeout(push, 2500); });
     return true;
   } catch (e) { console.warn('Supabase unavailable', e); client = null; return false; }
@@ -172,6 +174,12 @@ export const api = {
   async groupBoard(id, week) { const { data, error } = await client.rpc('group_board', { p_id: id, p_week: week }); if (error) throw error; return data || []; },
   async getChallenge(id) { const { data, error } = await client.rpc('get_challenge', { p_id: id }); if (error) throw error; return data?.[0] || null; },
   async myChallenges() { const { data, error } = await client.rpc('my_challenges'); if (error) throw error; return data || []; },
+  async churchBoard(week) { const { data, error } = await client.rpc('church_board', { p_week: week }); if (error) throw error; return data || []; },
+  async inviteInfo() { return callOp({ op: 'invite_info' }); },
+  async redeemInvite(code) { const res = await callOp({ op: 'redeem_invite', code }); settle(res.game, true); return res; },
+  logEvent(kind, data) { if (!client) return; try { client.rpc('log_event', { p_kind: kind, p_data: data || null }).then(() => {}, () => {}); } catch { /* ignore */ } },
+  async sendFeedback(kind, message, ctx) { if (!client) throw new Error('offline'); const { error } = await client.rpc('send_feedback', { p_kind: kind, p_message: message, p_ctx: ctx || null }); if (error) throw error; },
+  async registerPush(token, platform) { if (client && user) await client.rpc('register_push', { p_token: token, p_platform: platform }); },
   async leaderboard() { if (!client) return []; const { data } = await client.rpc('get_leaderboard'); return data || []; },
   async matchmake(spec, state, name) {
     const { data, error } = await client.rpc('matchmake', { p_spec: spec, p_state: state, p_name: name });
