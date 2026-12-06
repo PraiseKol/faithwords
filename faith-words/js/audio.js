@@ -90,6 +90,11 @@ const SOUNDS = {
     [12, 16, 19, 24, 19, 24, 28].forEach((s, i) => bell(semis(C5, s), 0.8 + i * 0.1, 0.12, 1.1));
     tone(65, 0.8, 0.5, { glide: 50, vol: 0.3 }); noise(0.8, 0.8, { vol: 0.06, type: 'highpass', from: 5000 });
   },
+  // celebrations
+  levelup() { [0, 4, 7, 12, 16, 19, 24].forEach((s, i) => bell(semis(C5, s), i * 0.09, 0.14, 1.2)); [0, 4, 7].forEach((s) => tone(semis(C5 / 2, s), 0.5, 1.2, { type: 'sawtooth', vol: 0.05, lp: 1500, attack: 0.05 })); noise(0.5, 0.9, { vol: 0.06, type: 'highpass', from: 5000 }); },
+  chest() { for (let i = 0; i < 5; i++) { tone(110 + i * 8, i * 0.14, 0.12, { type: 'triangle', vol: 0.12 }); noise(i * 0.14, 0.05, { vol: 0.07, type: 'lowpass', from: 900, to: 300 }); } [0, 4, 7, 12, 16].forEach((s, i) => bell(semis(C5, s), 0.8 + i * 0.07, 0.14, 1)); noise(0.8, 0.5, { vol: 0.06, type: 'highpass', from: 5000 }); },
+  heart() { tone(70, 0, 0.16, { glide: 45, vol: 0.32 }); tone(70, 0.2, 0.2, { glide: 42, vol: 0.26 }); },
+  found() { bell(semis(C5, 7), 0, 0.1, 0.6); bell(semis(C5, 12), 0.14, 0.11, 0.9); },
   lose() { [392, 349, 311, 262].forEach((f, i) => { tone(f, i * 0.26, 0.5, { type: 'triangle', vol: 0.13, lp: 1400 }); tone(f / 2, i * 0.26, 0.5, { vol: 0.08 }); }); },
 };
 export function sfx(name, arg) {

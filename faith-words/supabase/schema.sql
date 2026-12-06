@@ -172,3 +172,7 @@ do $$ begin
     alter publication supabase_realtime add table public.matches;
   end if;
 end $$;
+
+-- Batch 5 (applied as migration `engage5_invites_church_feedback_events_push`): invites, church ranking, feedback, anonymous events, push tokens.
+-- profiles.invite_code / invited_by / invites_count; function church_board(p_week); tables app_events, feedback, push_tokens (RLS on, no direct access);
+-- functions log_event(kind, data) and send_feedback(kind, message, ctx) callable by anyone, register_push(token, platform) by signed-in players.

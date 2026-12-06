@@ -61,6 +61,13 @@ export const store = {
   },
 
   /** Called once when a match ends. log/role/matchId let the server re-check the result. */
+  /** On opening the app: a welcome-back gift if the player has been away more than 3 days. */
+  claimComeback() {
+    const was = data.seen, r = P.claimComeback(data, todayStr());
+    if (r) this.queueOp({ op: 'comeback', today: todayStr() });
+    if (r || was !== data.seen) this.save();
+    return r;
+  },
   openChest() {
     const r = P.openChest(data, todayStr());
     if (r) { this.queueOp({ op: 'openChest', today: todayStr() }); this.save(); }

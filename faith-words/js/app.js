@@ -16,6 +16,11 @@ import { questText } from './quests.js';
 import { VERSES } from './verses.js';
 import { verseCard } from './verseui.js';
 import { BADGES, earnedBadges } from './achievements.js';
+import { avatarOf } from './cosmetics.js';
+import { streakMilestone, STREAK_MILESTONES, chestReveal } from './celebrate.js';
+import { applyA11y, checkComeback, feedbackModal, profileModal, captureInvite, maybeRedeemInvite, inviteCard, churchCard, registerPush } from './extras.js';
+import { track, installCrashReports } from './telemetry.js';
+import { onSignedIn } from './cloud.js';
 
 const app = $('#app');
 let dailyMonth = new Date(); dailyMonth.setDate(1);
@@ -78,7 +83,7 @@ function home() {
   return h('div', { class: 'screen home' },
     topBar(), signinCard(),
     h('div', { class: 'card hello' },
-      h('div', { class: 'avatar' }, initial()),
+      h('button', { class: 'avatar em', id: 'home-avatar', 'aria-label': 'Open my profile card', onclick: () => profileModal(render) }, avatarOf(d)),
       h('div', { class: 'hello-main' },
         h('div', { class: 'hello-name' }, 'Hi, ' + d.name, store.titleName() ? h('em', { class: 'lb-title' }, ' · ' + store.titleName()) : null),
         h('div', { class: 'hello-sub' }, `Level ${lv.level} · ${d.xp.toLocaleString()} points`),
@@ -117,13 +122,12 @@ function questsCard() {
       h('span', { class: 'ch-ico' }, qv.ready ? '🎁' : '🔒'), h('span', { class: 'ch-txt' }, qv.ready ? 'Open your chest!' : `Finish all 3 to open the chest (${qv.doneCount}/3)`));
   return h('div', { class: 'card quests' }, h('div', { class: 'row-between' }, h('b', {}, 'Daily quests'), h('small', { class: 'muted' }, `+${CONFIG.questCoins} 🪙 each`)), rows, chest);
 }
-function openChest() {
+async function openChest() {
   const r = store.openChest(); if (!r) return;
-  sfx('coin'); confetti();
   const item = r.kind === 'freeze' ? '🧊 Streak freeze' : r.kind === 'word' ? '👁 Word power-up' : `💡 ${r.qty} Hints`;
-  const m = modal(h('div', { class: 'result' }, h('div', { class: 'res-emoji' }, '🎁'), h('h2', {}, 'Chest opened!'),
-    h('div', { class: 'res-rows' }, h('div', { class: 'res-row gold' }, h('span', {}, 'Coins'), h('b', {}, '+' + r.coins + ' 🪙')), h('div', { class: 'res-row' }, h('span', {}, 'Bonus'), h('b', {}, item))),
-    h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => { m.close(); render(); } }, 'Amen'))), { dismiss: false, cls: 'sheet' });
+  track('chest_open');
+  await chestReveal([h('span', {}, '+' + r.coins + ' 🪙'), h('span', {}, item)]);
+  render();
 }
 
 function abandon() {
@@ -132,6 +136,8 @@ function abandon() {
 }
 function claimCheckin() {
   const c = store.claimCheckin(); sfx('coin'); confetti(); toast(`+${c} coins — see you tomorrow!`); render();
+  applyReminders(store.d.settings.remind || {}, new Date(), undefined, remindExtra());
+  const s = store.d.checkin.streak; if (STREAK_MILESTONES.includes(s)) { track('streak_milestone', { s }); streakMilestone(s); }
 }
 
 // ---------- Daily
@@ -182,9 +188,9 @@ function daily() {
 // ---------- Me
 function reminderRow() {
   const d = store.d, r = d.settings.remind || (d.settings.remind = { on: false, h: 8 });
-  if (!remindersSupported()) return h('div', { class: 'seg-row' }, h('span', {}, 'Daily verse reminder'), h('small', { class: 'muted' }, 'Available in the mobile app'));
-  const apply = async () => { const res = await applyReminders(r); if (res === 'denied') { r.on = false; store.save(); toast('Allow notifications in your phone settings to get reminders'); render(); } };
-  return h('div', { class: 'seg-row remind' }, h('span', {}, 'Daily verse reminder'),
+  if (!remindersSupported()) return h('div', { class: 'seg-row' }, h('span', {}, 'Reminders (verse, streak alert)'), h('small', { class: 'muted' }, 'Available in the mobile app'));
+  const apply = async () => { const res = await applyReminders(r, new Date(), undefined, remindExtra()); if (res === 'denied') { r.on = false; store.save(); toast('Allow notifications in your phone settings to get reminders'); render(); } };
+  return h('div', { class: 'seg-row remind' }, h('span', {}, 'Reminders (verse, streak alert)'),
     h('div', { class: 'seg' }, [[true, 'On'], [false, 'Off']].map(([v, t]) => h('button', { class: r.on === v ? 'on' : '', onclick: () => { r.on = v; store.save(); apply(); render(); } }, t))),
     r.on ? h('select', { 'aria-label': 'Reminder time', onchange: (e) => { r.h = +e.target.value; store.save(); apply(); } }, [6, 7, 8, 9, 12, 18, 20, 21].map((x) => h('option', { value: x, selected: r.h === x }, (x % 12 || 12) + (x < 12 ? ' am' : ' pm')))) : null);
 }
@@ -200,10 +206,10 @@ function meParts() {
   const shopRow = (kind, ico, name, desc) => h('div', { class: 'shop-row' }, h('span', { class: 'si', html: icon(ico, 22) }), h('div', { class: 'sd' }, h('b', {}, `${name} ×${d.inv[kind]}`), h('small', {}, desc)),
     h('button', { class: 'btn sm', onclick: () => { if (store.buy(kind)) { sfx('coin'); toast(`${name} added`); render(); } else toast('Not enough coins'); } }, coin(CONFIG.price[kind])));
   const seg = (label, key, opts) => h('div', { class: 'seg-row' }, h('span', {}, label),
-    h('div', { class: 'seg' }, opts.map(([v, txt]) => h('button', { class: d.settings[key] === v ? 'on' : '', onclick: () => { d.settings[key] = v; store.save(); if (key === 'theme') applyTheme(v); if (key === 'music') syncMusic(); render(); } }, txt))));
+    h('div', { class: 'seg' }, opts.map(([v, txt]) => h('button', { class: d.settings[key] === v ? 'on' : '', onclick: () => { d.settings[key] = v; store.save(); if (key === 'theme') applyTheme(v); if (key === 'music') syncMusic(); if (['textSize', 'cb', 'reduceMotion'].includes(key)) applyA11y(); render(); } }, txt))));
   const P = {};
   P.prof = h('div', { class: 'card prof hero' },
-      h('div', { class: 'avatar lg' }, initial()),
+      h('button', { class: 'avatar lg em', id: 'me-avatar', 'aria-label': 'Open my profile card', onclick: () => profileModal(render) }, avatarOf(d)),
       h('div', { class: 'pname' }, h('input', { class: 'name-in', id: 'player-name', 'aria-label': 'Your name', value: d.name, maxlength: 16, onchange: (e) => { d.name = e.target.value.trim() || 'Believer'; store.save(); } }),
         h('small', {}, user ? 'Signed in · ' + user.email : 'Guest · progress saved on this device')),
       h('div', { class: 'lv-big' }, 'Level ', h('b', {}, lv.level))  );
@@ -225,14 +231,18 @@ function meParts() {
       shopRow('freeze', 'shield', 'Streak freeze', `Saves your check-in streak for a missed day (max ${CONFIG.maxFreezes})`)  );
   P.themes = themesCard(); P.album = albumCard(); P.badges = badgesCard();
   P.stats = h('div', { class: 'card stats' }, stat('Games', d.stats.games), stat('Wins', d.stats.wins), stat('Best score', d.stats.bestScore), stat('Best streak', d.bestWinStreak)  );
-  P.account = accountCard(user);
+  P.account = accountCard(user); P.invite = inviteCard();
   P.settings = h('div', { class: 'card' }, h('b', {}, 'Settings'),
       seg('Theme', 'theme', [['system', 'Auto'], ['light', 'Light'], ['dark', 'Dark']]),
       seg('Sound', 'sound', [[true, 'On'], [false, 'Off']]),
       seg('Worship music', 'music', [[true, 'On'], [false, 'Off']]),
       seg('Vibration', 'haptics', [[true, 'On'], [false, 'Off']]),
+      seg('Text size', 'textSize', [['m', 'Normal'], ['l', 'Large'], ['xl', 'Extra']]),
+      seg('Colour-blind colours', 'cb', [[true, 'On'], [false, 'Off']]),
+      seg('Reduce motion', 'reduceMotion', [[true, 'On'], [false, 'Off']]),
       reminderRow(),
       h('button', { class: 'btn ghost', onclick: () => showHowTo() }, 'How to play'),
+      h('button', { class: 'btn ghost', id: 'send-feedback', onclick: () => feedbackModal('feedback') }, '💬 Send feedback'),
       DEBUG ? h('button', { class: 'btn ghost', onclick: () => { d.settings.unlockEvents = !d.settings.unlockEvents; store.save(); render(); } }, 'Unlock all events (testing): ' + (d.settings.unlockEvents ? 'On' : 'Off')) : null,
       h('a', { class: 'link', href: '#/admin' }, 'Admin panel'));
   return { P, ci, lv, d, user };
@@ -241,6 +251,7 @@ function meParts() {
 // ---------- Me: a hub of tiles; each opens its own page (#/me/<id>)
 const ME_SECTIONS = [
   { id: 'account', icon: '👤', tone: 'mint', title: 'Account', parts: ['account'], sub: ({ user }) => (user ? 'Signed in' : 'Sign in & play online') },
+  { id: 'invite', icon: '🎁', tone: 'gold', title: 'Invite friends', parts: ['invite'], sub: () => 'Coins for you both' },
   { id: 'checkin', icon: '🔥', tone: 'ember', title: 'Daily check-in', parts: ['checkin', 'streak'], sub: ({ ci }) => (ci.claimed ? 'Claimed today ✓' : `Claim +${ci.today} coins`), dot: ({ ci }) => !ci.claimed },
   { id: 'shop', icon: '🛍️', tone: 'gold', title: 'Shop', parts: ['shop'], sub: ({ d }) => `${d.inv.hint} hints · ${d.inv.word} words` },
   { id: 'album', icon: '📖', tone: 'parch', title: 'Verse Album', href: '#/album', sub: ({ d }) => `${Object.keys(d.album || {}).length}/${VERSES.length} collected` },
@@ -287,15 +298,16 @@ function together() {
   const goalBox = h('div', { class: 'card', id: 'goal-card' }, h('b', {}, 'Community goal'), soon('Loading…'));
   const leagueBox = h('div', { class: 'card', id: 'league-card' }, h('b', {}, 'Weekly league'), soon('Loading…'));
   const groupBox = h('div', { class: 'card', id: 'group-card' }, h('b', {}, 'Church & small groups'), soon('Loading…'));
+  const churchBox = h('div', { class: 'card', id: 'church-holder' });
   const chalBox = h('div', { class: 'card', id: 'chal-card' }, h('b', {}, 'Challenge a friend'), soon('Loading…'));
-  const screen = h('div', { class: 'screen together' }, topBar(), goalBox, leagueBox, groupBox, chalBox, navBar('together'));
+  const screen = h('div', { class: 'screen together' }, topBar(), goalBox, leagueBox, groupBox, churchBox, chalBox, navBar('together'));
   if (!user) {
     [goalBox, leagueBox, groupBox, chalBox].forEach((b) => { b.lastChild.remove(); b.append(soon('Sign in to take part.')); });
     const s = h('button', { class: 'btn', onclick: () => authModal('in') }, 'Sign in / Sign up'); leagueBox.append(s);
     return screen;
   }
   const alive = () => app.contains(screen);
-  fillGoal(goalBox, wk, alive); fillLeague(leagueBox, alive); fillGroups(groupBox, wk, alive); fillChallenges(chalBox, alive);
+  fillGoal(goalBox, wk, alive); fillLeague(leagueBox, alive); fillGroups(groupBox, wk, alive); fillChallenges(chalBox, alive); churchBox.replaceWith(churchCard(alive));
   return screen;
 }
 async function fillGoal(box, wk, alive) {
@@ -541,15 +553,18 @@ function mount(screen) {
 }
 window.addEventListener('hashchange', render);
 applyTheme(store.d.settings.theme);
-applyCosmetics(); syncMusic();
+applyCosmetics(); syncMusic(); applyA11y(); captureInvite(); installCrashReports(); track('app_open', { lv: store.level().level });
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyTheme(store.d.settings.theme));
 if (location.search.includes('debug')) window.fwDebug = { game: _debug, store };
 render();
-applyReminders(store.d.settings.remind || {}); // top up the next 30 days of verse reminders (does nothing on the web)
+const remindExtra = () => ({ streak: store.d.checkin.streak, last: store.d.checkin.last, today: todayStr() });
+applyReminders(store.d.settings.remind || {}, new Date(), undefined, remindExtra()); // top up the next 30 days of verse reminders (does nothing on the web)
 if (!store.d.onboarded) {
   showHowTo({ first: true, name: store.d.name, onDone: (name) => { if (name) store.d.name = name; store.d.onboarded = true; store.save(); render(); } });
 }
+else checkComeback(render);
 onRecovery(newPasswordModal);
+onSignedIn(() => { maybeRedeemInvite(render); registerPush(); });
 initCloud().then(async (ok) => {
   if (!ok) return;
   try { const c = await A.loadContent(); if (c) setRemoteContent(c); } catch { /* offline */ }

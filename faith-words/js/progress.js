@@ -3,7 +3,7 @@
 import { CONFIG } from './config.js';
 import { questsFor, questGain, questState, chestReward } from './quests.js';
 
-export const SERVER_KEYS = ['xp', 'coins', 'inv', 'checkin', 'winStreak', 'bestWinStreak', 'stats', 'mainNext', 'daily', 'events', 'drops', 'album', 'quests', 'title', 'cosmetics', 'weekly', 'communityClaimed'];
+export const SERVER_KEYS = ['xp', 'coins', 'inv', 'checkin', 'winStreak', 'bestWinStreak', 'stats', 'mainNext', 'daily', 'events', 'drops', 'album', 'quests', 'title', 'cosmetics', 'weekly', 'communityClaimed', 'seen'];
 
 export const freshProgress = () => ({
   xp: 0, coins: CONFIG.startCoins,
@@ -11,8 +11,8 @@ export const freshProgress = () => ({
   checkin: { last: null, streak: 0, best: 0 }, winStreak: 0, bestWinStreak: 0,
   stats: { games: 0, wins: 0, losses: 0, draws: 0, bestScore: 0, totalWords: 0, quests: 0, chests: 0 },
   mainNext: 1, daily: {}, events: {}, drops: {}, album: {}, quests: null, title: '',
-  cosmetics: { own: [], board: 'b-classic', tile: 't-classic' },
-  weekly: { key: '', xp: 0, words: 0 }, communityClaimed: '',
+  cosmetics: { own: [], board: 'b-classic', tile: 't-classic', avatar: 'a-dove' },
+  weekly: { key: '', xp: 0, words: 0 }, communityClaimed: '', seen: '',
 });
 
 /** The Monday of the week a date (YYYY-MM-DD) falls in: the week's name for leagues and community goals. */
@@ -25,7 +25,7 @@ export function weekKey(date) {
 export function migrate(d) {
   const f = freshProgress();
   d.inv = { ...f.inv, ...d.inv }; d.stats = { ...f.stats, ...d.stats }; d.checkin = { ...f.checkin, ...d.checkin };
-  d.drops ||= {}; d.album ||= {}; d.title ||= ''; d.weekly = { ...f.weekly, ...d.weekly }; d.communityClaimed ||= ''; d.cosmetics = { ...f.cosmetics, ...d.cosmetics, own: [...(d.cosmetics?.own || [])] }; if (d.quests === undefined) d.quests = null;
+  d.drops ||= {}; d.album ||= {}; d.title ||= ''; d.weekly = { ...f.weekly, ...d.weekly }; d.communityClaimed ||= ''; d.seen ||= ''; d.cosmetics = { ...f.cosmetics, ...d.cosmetics, own: [...(d.cosmetics?.own || [])] }; if (d.quests === undefined) d.quests = null;
   return d;
 }
 
@@ -47,9 +47,24 @@ export function checkinInfo(d, today) {
 export function claimCheckin(d, today) {
   const i = checkinInfo(d, today);
   if (i.claimed) return 0;
-  d.coins += i.today; d.inv.freeze = (d.inv.freeze || 0) - i.usedFreezes;
+  d.coins += i.today; d.inv.freeze = (d.inv.freeze || 0) - i.usedFreezes; d.seen = today;
   d.checkin = { last: today, streak: i.day, best: Math.max(d.checkin.best || 0, i.day) };
   return i.today;
+}
+
+/** Welcome-back gift: anyone away for more than 3 days gets coins and a hint (more the longer they were away, capped). */
+export const COMEBACK_AFTER = 3;
+export function comebackInfo(d, today) {
+  if (!d.seen || d.seen >= today) return null;
+  const gap = dayDiff(today, d.seen);
+  return gap > COMEBACK_AFTER ? { gap, coins: Math.min(150, 40 + 5 * Math.min(gap, 22)), hint: 1 } : null;
+}
+/** Claim it (or just note that you were here today). Returns the gift, or null if there was none. */
+export function claimComeback(d, today) {
+  const i = comebackInfo(d, today);
+  if (i) { d.coins += i.coins; d.inv.hint = (d.inv.hint || 0) + i.hint; }
+  if (!d.seen || d.seen < today) d.seen = today;
+  return i;
 }
 
 /** Pay for a power-up: an owned item first (hint/word), otherwise coins. */
@@ -109,6 +124,7 @@ export function applyResult(d, { spec, score, oppScore, rep = null, idx = 0, ver
       if (q.prog[qu.id] >= qu.need) { q.done.push(qu.id); d.coins += CONFIG.questCoins; s.quests++; questsDone.push(qu.id); }
     }
   }
+  if (today) d.seen = today;
   if (today) { // weekly xp and words (leagues, group boards, community goal)
     const wk = weekKey(today);
     if (d.weekly.key !== wk) d.weekly = { key: wk, xp: 0, words: 0 };

@@ -36,10 +36,10 @@ await p.evaluate(() => { const s = fwDebug.store; s.d.quests.done = s.quests().l
 await p.waitForTimeout(500);
 (await p.$eval('#chest-btn', (e) => !e.disabled)) ? ok('chest unlocks when all 3 are done') : fail('chest stays locked');
 const c0 = await p.evaluate(() => fwDebug.store.d.coins);
-await p.click('#chest-btn'); await p.waitForTimeout(400);
-(await p.$('.result h2:has-text("Chest opened")')) ? ok('chest modal') : fail('no chest modal');
+await p.click('#chest-btn'); await p.waitForSelector('.fx-prize', { timeout: 4000 }).catch(() => {});
+(await p.$('.fx.chest .fx-prize')) ? ok('chest animation + prize') : fail('no chest animation');
 await p.screenshot({ path: out + 'p1-chest.png' });
-await p.click('.result .btn'); await p.waitForTimeout(400);
+await p.click('.fx.chest'); await p.waitForTimeout(700);
 (await p.evaluate(() => fwDebug.store.d.coins)) > c0 ? ok('coins paid') : fail('no coins');
 (await p.$('.chest.opened')) ? ok('chest shows opened') : fail('chest not marked opened');
 

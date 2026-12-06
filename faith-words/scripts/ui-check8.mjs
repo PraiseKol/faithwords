@@ -12,7 +12,7 @@ for (const h of ['#/', '#/daily', '#/together', '#/me', '#/me/settings', '#/albu
   r.has && !r.inApp && r.bottom === 600 ? ok(`${h}: bar pinned at the bottom after scrolling ${r.scrolled}px`) : fail(h + ' ' + JSON.stringify(r));
 }
 await p.evaluate(() => { location.hash = '#/me'; }); await p.waitForTimeout(500);
-(await p.$$('.hub-tile')).length === 8 ? ok('Me shows 8 tiles') : fail('tiles');
+(await p.$$('.hub-tile')).length === 9 ? ok('Me shows 9 tiles') : fail('tiles');
 (await p.$$('.hub-tile >> nth=0')).length && (await p.$('.screen.me .card.shop-card, .screen.me .shop-row')) === null ? ok('details are hidden until a tile is opened') : fail('shop visible on hub');
 await p.click('[data-sec=shop]'); await p.waitForTimeout(400);
 (await p.$('.shop-row')) && (await p.evaluate(() => location.hash)) === '#/me/shop' ? ok('Shop tile opens its own page') : fail('shop page');

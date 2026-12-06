@@ -60,6 +60,10 @@ export async function handleOp(game, op, ctx) {
     P.claimCheckin(g, op.today);
     return done();
   }
+  if (op.op === 'comeback') {
+    if (!dateOk(op.today, now)) bad(400, 'bad date');
+    return done({ comeback: P.claimComeback(g, op.today) });
+  }
   if (op.op === 'buy') { if (!P.buy(g, op.kind)) bad(402, 'cannot buy'); return done(); }
   if (op.op === 'openChest') {
     if (!dateOk(op.today, now)) bad(400, 'bad date');
