@@ -59,4 +59,9 @@ await p.waitForFunction(() => { const G = fwDebug.game(); return G.st.turn === '
 const b2 = await p.evaluate(() => fwDebug.game().st.log.length);
 await p.evaluate(() => { fwDebug.game().online.lastActive = Date.now() - 31000; });
 await p.waitForFunction((n) => fwDebug.game().st.log.length > n, b2, { timeout: 8000 }); console.log('auto-pass logged');
+// a second missed turn in a row forfeits the match
+console.log('missed turns so far:', await p.evaluate(() => fwDebug.game().st.missed.you));
+await p.waitForFunction(() => { const G = fwDebug.game(); return G.st.turn === 'you' && !G.busy && !G.st.over; }, null, { timeout: 20000 });
+await p.evaluate(() => { fwDebug.game().online.lastActive = Date.now() - 31000; });
+await p.waitForFunction(() => fwDebug.game().finished, null, { timeout: 8000 }); console.log('second missed turn -> match forfeited:', await p.evaluate(() => fwDebug.game().finished), '| result sheet:', !!(await p.$('.result')));
 console.log(errs.length ? 'ERRORS ' + errs : 'no errors'); await b.close();
