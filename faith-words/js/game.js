@@ -26,6 +26,7 @@ let G = null; // current game
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hap = (p) => buzz(p, store.d.settings);
 const TILE_MS = 280, COUNT_STEP = 70, BOT_TILE_MS = 700; // pace of the point count: a little slower than before
+export const MAX_MISSED = 2; // online: let the clock run out this many turns in a row and the match is forfeited
 export const TURN_SECONDS = 30; // online: each turn lasts this long, then the game plays it for the player
 const BOT_PAUSE = 1700; // ms between the player's score count and the bot's first move
 
@@ -142,15 +143,15 @@ export async function rejoinOnline() {
     if (!row || row.status !== 'playing') { store.d.activeOnline = null; store.save(); toast('That match has ended'); return; }
     const st = E.newGame(getPuzzle(row.spec), { botLevel: store.level().level });
     applyRemoteState(st, row.state, o.role);
-    beginOnline(row, o.role, st, row.spec);
+    beginOnline(row, o.role, st, row.spec, true);
   } catch { toast('Could not reach the server'); }
 }
-function beginOnline(row, role, st, spec) {
+function beginOnline(row, role, st, spec, resumed = false) {
   track('match_start', { kind: 'online-live' });
   const oppTitle = (role === 'p1' ? row.p2_title : row.p1_title) || '';
   const oppName = ((role === 'p1' ? row.p2_name : row.p1_name) || 'Opponent') + (oppTitle ? ' · ' + oppTitle : '');
   G = newCtx(spec, st, oppName);
-  G.online = { id: row.id, role, write: makeWriter(row.id, role), stamp: row.updated_at, timer: null, pending: 0, busy: false, lastActive: Date.now(), idle: false };
+  G.online = { id: row.id, role, write: makeWriter(row.id, role), stamp: row.updated_at, timer: null, pending: 0, busy: false, lastActive: resumed ? Math.min(Date.now(), Date.parse(row.updated_at) || Date.now()) : Date.now(), idle: false };
   store.d.activeOnline = { id: row.id, role }; store.save();
   showGame();
 }
@@ -171,14 +172,25 @@ function tickTurn() {
   if (urgent && O.lastTick !== left) { O.lastTick = left; sfx('pick'); buzz?.(6); }
   if (G.st.turn === 'you' && !G.busy && !G.st.over && left <= 0 && !O.expiring && O.pending === 0) {
     O.expiring = true;
+    // a turn that ends with nothing placed counts as "away"; two in a row forfeit the match
+    const st = G.st; st.missed ||= { you: 0, opp: 0 };
+    st.missed.you = G.pend.size ? 0 : st.missed.you + 1;
+    if (st.missed.you >= MAX_MISSED) { O.expiring = false; track('afk_forfeit'); toast('You were away for two turns, so the match was forfeited'); return forfeitAway(); }
     document.querySelectorAll('.modal-back').forEach((e) => e.remove());
     G.hintMode = false; G.wordMode = false;
     (G.pend.size ? submitTurn() : Promise.resolve(passTurn())).finally(() => { O.expiring = false; O.lastActive = Date.now(); });
   }
 }
+function forfeitAway() { // I let the clock run out twice: the opponent wins
+  G.st.over = true;
+  sync({ status: 'done', winner: G.online.role === 'p1' ? 2 : 1 });
+  finish('concede');
+}
 function startPolling() {
   const O = G.online; if (!O || O.timer) return;
   O.clock = setInterval(tickTurn, 500);
+  O.vis = () => { if (document.visibilityState === 'visible' && G?.online === O && !O.stopped) { pollOnline(); tickTurn(); } }; // back from another app: catch up at once
+  document.addEventListener('visibilitychange', O.vis);
   O.stopped = false; O.live = false;
   O.sub = A.subscribeMatch(O.id, (row) => handleRow(row), (ok) => { O.live = ok; }, (p) => showReaction(p?.k, 'opp'));
   const tick = async () => {
@@ -192,6 +204,7 @@ function stopOnline() {
   document.body.classList.remove('urgent');
   const O = G?.online; if (!O) return;
   O.stopped = true; clearTimeout(O.timer); O.timer = null; clearInterval(O.clock);
+  if (O.vis) document.removeEventListener('visibilitychange', O.vis);
   try { O.sub?.stop(); } catch { /* already closed */ } O.sub = null;
 }
 async function pollOnline() {
@@ -220,7 +233,7 @@ function handleRow(row) {
 }
 function checkIdle() {
   const O = G.online;
-  if (G.st.turn === 'opp' && !O.idle && Date.now() - O.lastActive > (TURN_SECONDS + 20) * 1000) { O.idle = true; paint(); }
+  if (G.st.turn === 'opp' && !O.idle && Date.now() - O.lastActive > (TURN_SECONDS + 20) * 1000) { O.idle = true; track('opp_away'); toast('Your opponent left the match — you win'); claimWin(); }
 }
 
 // ---------- saving
@@ -466,6 +479,7 @@ function bigFloat(text, cls = '') {
  *  The result is worked out at once (and saved), then played back tile by tile so the player sees every point counted. */
 async function submitTurn() {
   if (!mine() || !G.pend.size) return;
+  if (G.online && !G.online.expiring) (G.st.missed ||= { you: 0, opp: 0 }).you = 0;
   const g = G;
   const items = [...G.pend].map(([cell, i]) => ({ cell, letter: G.st.racks.you[i] }));
   const before = G.st.scores.you;
@@ -532,6 +546,7 @@ async function countTo(g, who, to, step) {
 }
 function passTurn() {
   if (!mine()) return;
+  if (G.online && !G.online.expiring) (G.st.missed ||= { you: 0, opp: 0 }).you = 0;
   G.pend.clear(); G.sel.tile = null; G.sel.cell = null;
   E.endTurn(G.st);
   if (G.online) G.online.lastActive = Date.now();

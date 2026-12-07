@@ -19,6 +19,7 @@ export function toRemote(st, role) {
     racks: { [role]: st.racks.you, [other(role)]: st.racks.opp },
     turn: st.turn === 'you' ? role : other(role),
     placed: st.placed, rackAtStart: st.rackAtStart, passes: st.passes, over: st.over,
+    missed: { [role]: st.missed?.you || 0, [other(role)]: st.missed?.opp || 0 }, // turns in a row each player let the clock run out
     log: absLog(st.log, idx(role)),
   };
 }
@@ -29,6 +30,7 @@ export function applyRemoteState(st, remote, role) {
   st.racks = { you: remote.racks[role], opp: remote.racks[other(role)] };
   st.turn = remote.turn === role ? 'you' : 'opp';
   st.placed = remote.placed; st.rackAtStart = remote.rackAtStart; st.passes = remote.passes; st.over = !!remote.over;
+  st.missed = { you: remote.missed?.[role] || 0, opp: remote.missed?.[other(role)] || 0 };
   st.log = relLog(remote.log || [], idx(role));
   return st;
 }
